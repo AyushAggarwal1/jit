@@ -1,0 +1,97 @@
+{{- $name := include "jit-agent.name" . -}}
+{{- $roles := include "jit-agent.roles" . | fromJsonArray -}}
+# Everything the agent may do in the cluster. Security teams: this file and
+# admission-policies.yaml are the whole of the agent's reach.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels: {{- include "jit-agent.labels" . | nindent 4 }}
+rules:
+  # Inventory for the console: which namespaces and roles can be requested.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    verbs: ["get", "list"]
+  # One RoleBinding per grant and namespace. No update: a binding that drifts
+  # is deleted and created again. The admission policy narrows this further,
+  # to bindings that carry the agent's label and point at a JIT role.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  # "bind" lets the agent create a binding to a role whose permissions it does
+  # not hold itself, and only for the roles named here.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    verbs: ["bind"]
+    resourceNames: {{ toJson $roles }}
+  {{- if .Values.ceiling.clusterWideGrants }}
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterrolebindings"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels: {{- include "jit-agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+# In its own namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "jit-agent.labels" . | nindent 4 }}
+rules:
+  # One ServiceAccount per user with a live grant, and short-lived tokens for it.
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    verbs: ["create"]
+  # The agent's record of each grant.
+  - apiGroups: ["jit.accuknox.com"]
+    resources: ["jitgrants"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["jit.accuknox.com"]
+    resources: ["jitgrants/status", "jitgrants/finalizers"]
+    verbs: ["get", "update", "patch"]
+  # The one Secret that holds the agent's own certificate. No other Secret.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["{{ $name }}-identity"]
+    verbs: ["get", "update"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "jit-agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}

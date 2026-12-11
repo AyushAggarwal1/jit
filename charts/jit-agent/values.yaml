@@ -1,0 +1,99 @@
+# Install into a namespace of its own:
+#   helm install jit-agent ./charts/jit-agent -n accuknox-jit --create-namespace ...
+# The namespace holds the agent, its certificate and one ServiceAccount per user
+# with a live grant. No other workload may run in it (see guardrails).
+
+image:
+  repository: accuknox/jit-agent
+  tag: ""          # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+replicas: 1
+
+platform:
+  # Base URL of the AccuKnox token service: enrolment, certificate renewal,
+  # token signing keys. Must be https.
+  controlPlaneURL: ""
+  # Tunnel endpoint of the access gateway, wss://host/v1/agents/connect.
+  gatewayURL: ""
+  # Expected "iss" of user tokens and grant instructions.
+  tokenIssuer: ""
+  # PEM CA bundle for the two URLs above. Leave empty when they use
+  # certificates from a public CA.
+  caBundle: ""
+
+enrollment:
+  # One-time enrolment token from the console. Used once; the agent then keeps
+  # a client certificate in the Secret "<release>-identity".
+  token: ""
+  # Or name an existing Secret with the token under the key "token".
+  existingSecret: ""
+
+# The ceiling: what can ever be granted on this cluster. The control plane can
+# ask for less, never for more. RBAC and the admission policies below enforce
+# it in the cluster, whatever the agent or the platform asks for.
+ceiling:
+  roles:
+    # Roles shipped with this chart.
+    view: true     # read everything the built-in "view" role reads (no Secrets)
+    debug: true    # view, plus exec, attach, port-forward and debug containers
+    edit: true     # everything the built-in "edit" role allows, Secrets included
+    admin: false   # edit, plus read access to Roles and RoleBindings
+    # Your own ClusterRoles users may request. Each must also carry the label
+    # jit.accuknox.com/requestable=true. RBAC cannot select roles by label, so
+    # the names are listed here.
+    additional: []
+  # Namespace patterns (shell globs) that may be granted. Empty means all
+  # namespaces that are not denied.
+  allowedNamespaces: []
+  # Namespace patterns that are never granted. The agent's own namespace is
+  # always denied as well.
+  deniedNamespaces:
+    - kube-system
+    - kube-public
+    - kube-node-lease
+  # Allow grants across the whole cluster, through ClusterRoleBindings.
+  clusterWideGrants: false
+  # Longest time until expiry a grant may have.
+  maxGrantDuration: 24h
+
+# How long an ended grant stays listed (kubectl get jitgrants).
+grantRetention: 24h
+
+guardrails:
+  # ValidatingAdmissionPolicies, stable from Kubernetes 1.30:
+  #   - only the agent may create or change a binding to a JIT role or a JIT
+  #     ServiceAccount, and the agent may create nothing else;
+  #   - only the agent's own pods may run in this namespace;
+  #   - only the agent may request tokens for JIT ServiceAccounts, and nobody
+  #     may create a long-lived token Secret in this namespace;
+  #   - only the agent may write JITGrant objects.
+  # "auto" installs them when the cluster serves the API. Set true to require
+  # them, false to run with the RBAC limits alone.
+  admissionPolicies: auto
+  # Deny all inbound traffic to the agent. It only ever dials out.
+  networkPolicy: true
+
+crds:
+  install: true
+
+serviceAccount:
+  annotations: {}
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+logLevel: info   # info or debug
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+extraArgs: []
+extraEnv: []

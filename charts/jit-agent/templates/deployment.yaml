@@ -1,0 +1,106 @@
+{{- $name := include "jit-agent.name" . -}}
+{{- $roles := include "jit-agent.roles" . | fromJsonArray -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "jit-agent.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels: {{- include "jit-agent.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "jit-agent.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/secrets.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --control-plane-url={{ required "platform.controlPlaneURL is required" .Values.platform.controlPlaneURL }}
+            - --gateway-url={{ required "platform.gatewayURL is required" .Values.platform.gatewayURL }}
+            - --token-issuer={{ required "platform.tokenIssuer is required" .Values.platform.tokenIssuer }}
+            - --identity-secret={{ $name }}-identity
+            - --allowed-roles={{ join "," $roles }}
+            - --allowed-namespaces={{ join "," .Values.ceiling.allowedNamespaces }}
+            - --denied-namespaces={{ join "," .Values.ceiling.deniedNamespaces }}
+            - --allow-cluster-wide={{ .Values.ceiling.clusterWideGrants }}
+            - --max-grant-duration={{ .Values.ceiling.maxGrantDuration }}
+            - --grant-retention={{ .Values.grantRetention }}
+            - --leader-elect={{ gt (int .Values.replicas) 1 }}
+            - --zap-log-level={{ .Values.logLevel }}
+            {{- if .Values.platform.caBundle }}
+            - --platform-ca-file=/etc/jit-agent/platform-ca/ca.crt
+            {{- end }}
+            {{- with .Values.extraArgs }}{{ toYaml . | nindent 12 }}{{ end }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- with .Values.extraEnv }}{{ toYaml . | nindent 12 }}{{ end }}
+          ports:
+            - name: metrics
+              containerPort: 8080
+            - name: probes
+              containerPort: 8081
+          livenessProbe:
+            httpGet: {path: /healthz, port: probes}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: {path: /readyz, port: probes}
+            periodSeconds: 10
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: enrollment
+              mountPath: /var/run/secrets/jit-agent/enrollment
+              readOnly: true
+            {{- if .Values.platform.caBundle }}
+            - name: platform-ca
+              mountPath: /etc/jit-agent/platform-ca
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: enrollment
+          secret:
+            secretName: {{ .Values.enrollment.existingSecret | default (printf "%s-enrollment" $name) }}
+        {{- if .Values.platform.caBundle }}
+        - name: platform-ca
+          configMap:
+            name: {{ $name }}-platform-ca
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

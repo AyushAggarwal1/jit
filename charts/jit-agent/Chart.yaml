@@ -1,0 +1,7 @@
+apiVersion: v2
+name: jit-agent
+description: AccuKnox just-in-time access agent for Kubernetes. Opens an outbound tunnel to the access gateway, creates a ServiceAccount and RoleBindings per approved grant, and deletes them at expiry.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.26.0-0"

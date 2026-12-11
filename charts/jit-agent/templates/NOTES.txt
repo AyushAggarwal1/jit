@@ -1,0 +1,13 @@
+The just-in-time access agent is installed in namespace {{ .Release.Namespace }}.
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "jit-agent.name" . }}     # look for "enrolled" and "tunnel connected"
+  kubectl -n {{ .Release.Namespace }} get jitgrants                 # grants on this cluster
+
+Roles that can be granted here: {{ include "jit-agent.roles" . | fromJsonArray | join ", " }}
+{{- if not (include "jit-agent.policies" .) }}
+
+WARNING: the admission policies are NOT installed{{ if eq (toString .Values.guardrails.admissionPolicies) "auto" }} because this cluster does not
+serve ValidatingAdmissionPolicy v1 (Kubernetes 1.30 or later){{ end }}. RBAC still limits which roles
+the agent can bind, but nothing stops a cluster admin from binding a JIT role
+by hand or running a pod in this namespace.
+{{- end }}

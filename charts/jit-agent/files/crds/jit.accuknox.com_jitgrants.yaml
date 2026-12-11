@@ -1,0 +1,167 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: jitgrants.jit.accuknox.com
+spec:
+  group: jit.accuknox.com
+  names:
+    kind: JITGrant
+    listKind: JITGrantList
+    plural: jitgrants
+    shortNames:
+    - jg
+    singular: jitgrant
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.user.email
+      name: User
+      type: string
+    - jsonPath: .spec.role
+      name: Role
+      type: string
+    - jsonPath: .spec.namespaces
+      name: Namespaces
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .spec.expiresAt
+      name: Expires
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          JITGrant is the agent's local copy of one just-in-time access grant. The
+          agent enforces expiry from this object, so access ends on time even when the
+          platform is unreachable.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: JITGrantSpec is the grant as the control plane issued it.
+            properties:
+              clusterWide:
+                description: |-
+                  ClusterWide binds the role with a ClusterRoleBinding instead. The agent
+                  refuses it unless cluster-wide grants were enabled at install time.
+                type: boolean
+              expiresAt:
+                description: ExpiresAt is when the agent deletes the bindings.
+                format: date-time
+                type: string
+              grantID:
+                description: GrantID is the control plane's ID for this grant. It
+                  equals the object name.
+                pattern: ^[a-z0-9]([-a-z0-9]{0,51}[a-z0-9])?$
+                type: string
+              namespaces:
+                description: Namespaces receive one RoleBinding each.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
+              revision:
+                description: |-
+                  Revision is the revision of the instruction that last wrote this spec.
+                  The agent ignores instructions with a lower revision.
+                format: int64
+                type: integer
+              revoked:
+                description: Revoked ends the grant at once. It is never reset.
+                type: boolean
+              role:
+                description: Role is the name of the ClusterRole the user is bound
+                  to.
+                minLength: 1
+                type: string
+              user:
+                description: User is the person the grant is for.
+                properties:
+                  email:
+                    description: Email is shown to cluster admins. It is not used
+                      for any decision.
+                    type: string
+                  id:
+                    description: |-
+                      ID is the stable user identifier. It is the "sub" claim of the user's
+                      access tokens.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - id
+                type: object
+            required:
+            - expiresAt
+            - grantID
+            - role
+            - user
+            type: object
+          status:
+            description: JITGrantStatus is what the agent did with the grant.
+            properties:
+              activatedAt:
+                description: ActivatedAt is when the grant last became Active.
+                format: date-time
+                type: string
+              clusterRoleBinding:
+                description: ClusterRoleBinding is set for a cluster-wide grant.
+                type: string
+              endedAt:
+                description: EndedAt is when the agent removed the access.
+                format: date-time
+                type: string
+              message:
+                description: Message explains a Pending or Failed phase.
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                description: GrantPhase is the agent-side state of a grant.
+                type: string
+              roleBindings:
+                description: RoleBindings lists the bindings that exist for this grant.
+                items:
+                  description: BindingRef names a RoleBinding the grant owns.
+                  properties:
+                    name:
+                      type: string
+                    namespace:
+                      type: string
+                  required:
+                  - name
+                  - namespace
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              serviceAccount:
+                description: ServiceAccount is the user's ServiceAccount in the agent's
+                  namespace.
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

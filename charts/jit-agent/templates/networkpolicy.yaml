@@ -1,0 +1,17 @@
+{{- if .Values.guardrails.networkPolicy }}
+# The agent dials out. The only things that connect to it are the kubelet's
+# probes and a metrics scraper.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "jit-agent.name" . }}-ingress
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "jit-agent.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - port: 8080
+        - port: 8081
+{{- end }}

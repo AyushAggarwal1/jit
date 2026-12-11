@@ -1,0 +1,116 @@
+{{- if include "jit-agent.policies" . }}
+{{- $name := include "jit-agent.name" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- $agent := include "jit-agent.username" . -}}
+{{- $roles := include "jit-agent.roles" . | fromJsonArray -}}
+{{- $inNamespace := dict "matchLabels" (dict "kubernetes.io/metadata.name" $ns) -}}
+{{- /*
+Each entry becomes one ValidatingAdmissionPolicy and its binding.
+A user ServiceAccount is one in this namespace whose name starts with "jit-u-".
+*/ -}}
+{{- $policies := list
+  (dict
+    "name" "bindings"
+    "rules" (list (dict "apiGroups" (list "rbac.authorization.k8s.io") "apiVersions" (list "v1") "operations" (list "CREATE" "UPDATE" "DELETE") "resources" (list "rolebindings" "clusterrolebindings")))
+    "variables" (list
+      (dict "name" "isAgent" "expression" (printf "request.userInfo.username == '%s'" $agent))
+      (dict "name" "obj" "expression" "request.operation == 'DELETE' ? oldObject : object")
+      (dict "name" "subjects" "expression" "has(variables.obj.subjects) ? variables.obj.subjects : []")
+      (dict "name" "jitRole" "expression" (printf "variables.obj.roleRef.kind == 'ClusterRole' && variables.obj.roleRef.name in %s" (toJson $roles)))
+      (dict "name" "jitSubject" "expression" (printf "variables.subjects.exists(s, s.kind == 'ServiceAccount' && has(s.namespace) && s.namespace == '%s' && s.name.startsWith('jit-u-'))" $ns))
+      (dict "name" "onlyJitSubjects" "expression" (printf "size(variables.subjects) > 0 && variables.subjects.all(s, s.kind == 'ServiceAccount' && has(s.namespace) && s.namespace == '%s' && s.name.startsWith('jit-u-'))" $ns))
+      (dict "name" "managed" "expression" "has(variables.obj.metadata.labels) && 'jit.accuknox.com/managed-by' in variables.obj.metadata.labels && variables.obj.metadata.labels['jit.accuknox.com/managed-by'] == 'jit-agent'")
+    )
+    "validations" (list
+      (dict
+        "expression" "variables.isAgent || request.operation == 'DELETE' || !(variables.jitRole || variables.jitSubject)"
+        "message" "Only the just-in-time access agent may create or change a binding to a JIT role or a JIT ServiceAccount. Request access in the console instead.")
+      (dict
+        "expression" "!variables.isAgent || request.operation == 'DELETE' || (variables.managed && variables.jitRole && variables.onlyJitSubjects)"
+        "message" "The just-in-time access agent may only create bindings that carry its label, point at a JIT role and name JIT ServiceAccounts.")
+      (dict
+        "expression" "!variables.isAgent || request.operation != 'DELETE' || variables.managed"
+        "message" "The just-in-time access agent may only delete bindings that carry its label.")
+    )
+  )
+  (dict
+    "name" "pods"
+    "namespaceSelector" $inNamespace
+    "rules" (list (dict "apiGroups" (list "") "apiVersions" (list "v1") "operations" (list "CREATE" "UPDATE") "resources" (list "pods")))
+    "validations" (list
+      (dict
+        "expression" (printf "has(object.spec.serviceAccountName) && object.spec.serviceAccountName == '%s'" $name)
+        "message" (printf "Only the just-in-time access agent may run in namespace %s, so that no workload can mount a JIT ServiceAccount." $ns))
+    )
+  )
+  (dict
+    "name" "token-secrets"
+    "namespaceSelector" $inNamespace
+    "rules" (list (dict "apiGroups" (list "") "apiVersions" (list "v1") "operations" (list "CREATE" "UPDATE") "resources" (list "secrets")))
+    "validations" (list
+      (dict
+        "expression" "!has(object.type) || object.type != 'kubernetes.io/service-account-token'"
+        "message" (printf "Long-lived ServiceAccount token Secrets are not allowed in namespace %s." $ns))
+    )
+  )
+  (dict
+    "name" "tokens"
+    "namespaceSelector" $inNamespace
+    "rules" (list (dict "apiGroups" (list "") "apiVersions" (list "v1") "operations" (list "CREATE") "resources" (list "serviceaccounts/token")))
+    "validations" (list
+      (dict
+        "expression" (printf "!request.name.startsWith('jit-u-') || request.userInfo.username == '%s'" $agent)
+        "message" "Only the just-in-time access agent may request tokens for JIT ServiceAccounts.")
+    )
+  )
+  (dict
+    "name" "grants"
+    "namespaceSelector" $inNamespace
+    "rules" (list (dict "apiGroups" (list "jit.accuknox.com") "apiVersions" (list "*") "operations" (list "CREATE" "UPDATE") "resources" (list "jitgrants" "jitgrants/status")))
+    "validations" (list
+      (dict
+        "expression" (printf "request.userInfo.username == '%s'" $agent)
+        "message" "Only the just-in-time access agent may write JITGrant objects. Deleting one revokes the grant.")
+    )
+  )
+-}}
+{{- range $policies }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-{{ .name }}.jit.accuknox.com
+  labels: {{- include "jit-agent.labels" $ | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    {{- with .namespaceSelector }}
+    namespaceSelector: {{ toJson . }}
+    {{- end }}
+    resourceRules:
+      {{- range .rules }}
+      - {{ toJson . }}
+      {{- end }}
+  {{- with .variables }}
+  variables:
+    {{- range . }}
+    - name: {{ .name }}
+      expression: {{ .expression | quote }}
+    {{- end }}
+  {{- end }}
+  validations:
+    {{- range .validations }}
+    - expression: {{ .expression | quote }}
+      message: {{ .message | quote }}
+    {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-{{ .name }}.jit.accuknox.com
+  labels: {{- include "jit-agent.labels" $ | nindent 4 }}
+spec:
+  policyName: {{ $name }}-{{ .name }}.jit.accuknox.com
+  validationActions: ["Deny"]
+{{- end }}
+{{- end }}

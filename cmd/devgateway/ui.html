@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JIT access console</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --line: #dcdcd6; --text: #1c1c1a; --muted: #66665f;
+    --accent: #1f5fd1; --accent-text: #ffffff; --danger: #b3261e;
+    --ok-bg: #dff3e4; --ok-fg: #14602b; --warn-bg: #fdefc8; --warn-fg: #6b4a00;
+    --off-bg: #e9e9e4; --off-fg: #55554f; --bad-bg: #fbdcd9; --bad-fg: #8c1d18;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --panel: #20201d; --line: #3a3a35; --text: #ecece6; --muted: #a3a39a;
+      --accent: #7aa7ff; --accent-text: #0d1b33; --danger: #ff8a80;
+      --ok-bg: #173d24; --ok-fg: #9be0b0; --warn-bg: #45350a; --warn-fg: #f3d27a;
+      --off-bg: #30302c; --off-fg: #b5b5ac; --bad-bg: #4a1c19; --bad-fg: #ffb4ab;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .note { margin-left: auto; }
+  main { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; padding: 20px 24px; max-width: 1280px; margin: 0 auto; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 20px; }
+  h2 { font-size: 13px; margin: 0 0 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  h3 { font-size: 15px; margin: 0; font-weight: 600; }
+  p { margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .pill.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill.off { background: var(--off-bg); color: var(--off-fg); }
+  .pill.bad { background: var(--bad-bg); color: var(--bad-fg); }
+  ul.clusters { list-style: none; margin: 0 0 14px; padding: 0; }
+  ul.clusters button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; margin-bottom: 4px;
+    background: none; border: 1px solid transparent; border-radius: 6px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  ul.clusters button:hover { background: var(--bg); }
+  ul.clusters button[aria-current="true"] { border-color: var(--accent); background: var(--bg); }
+  label { display: block; font-size: 12.5px; font-weight: 600; margin: 0 0 4px; }
+  input[type=text], select, textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  textarea { font-family: var(--mono); font-size: 12px; resize: vertical; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .checks { display: flex; flex-wrap: wrap; gap: 6px 14px; max-height: 132px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+  .checks label { display: flex; align-items: center; gap: 6px; font-weight: 400; margin: 0; font-size: 13.5px; }
+  .btn { text-decoration: none; display: inline-block; }
+  button.btn, a.btn { padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  button.btn:hover, a.btn:hover { border-color: var(--muted); }
+  button.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.btn.danger { color: var(--danger); }
+  button.btn.small { padding: 3px 9px; font-size: 12.5px; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .tablewrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .msg { padding: 9px 12px; border-radius: 6px; margin-bottom: 12px; }
+  .msg.bad { background: var(--bad-bg); color: var(--bad-fg); }
+  .msg.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .msg.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .empty { color: var(--muted); padding: 6px 0; }
+  .spread { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>JIT access console</h1>
+  <span class="pill warn note" title="This page and its API have no sign-in. Keep them on localhost.">Development gateway · no sign-in</span>
+</header>
+<main>
+  <div>
+    <section aria-labelledby="h-clusters">
+      <h2 id="h-clusters">Clusters</h2>
+      <ul class="clusters" id="clusters"></ul>
+      <form id="add-cluster">
+        <label for="new-cluster">Register a cluster</label>
+        <div class="actions">
+          <input type="text" id="new-cluster" placeholder="cluster-id" pattern="[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" required style="flex:1;min-width:0">
+          <button class="btn" type="submit">Add</button>
+        </div>
+      </form>
+    </section>
+  </div>
+  <div id="detail"></div>
+</main>
+<script>
+"use strict";
+// Every value from the API is put on the page as text, never as HTML.
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, "");
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  return el;
+}
+
+const state = {
+  clusters: [], selected: null, inventory: null, inventoryFor: null, grants: [],
+  error: null, notice: null, enrol: null, kubeconfigs: {}, lastKubeconfig: null,
+  form: { user: "", email: "", role: "", namespaces: new Set(), ttl: "30m" },
+};
+
+async function api(method, path, body) {
+  const res = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* no body */ }
+  if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
+  return data;
+}
+const base = () => `/dev/clusters/${encodeURIComponent(state.selected)}`;
+
+function download(name, text) {
+  const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/plain" })), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+
+function remaining(iso) {
+  const s = Math.round((new Date(iso) - Date.now()) / 1000);
+  if (s <= 0) return "ended";
+  if (s < 90) return `${s}s left`;
+  if (s < 5400) return `${Math.round(s / 60)} min left`;
+  return `${(s / 3600).toFixed(1)} h left`;
+}
+const phaseClass = { Active: "ok", Pending: "warn", Failed: "bad", Expired: "off", Revoked: "off" };
+
+// force: redraw even while the person is in a form field. The timer passes
+// false, so a field being edited is never replaced under the cursor.
+async function refresh(force) {
+  try {
+    state.clusters = (await api("GET", "/dev/clusters")).clusters;
+    if (state.selected && !state.clusters.some(c => c.id === state.selected)) state.selected = null;
+    if (!state.selected && state.clusters.length) state.selected = state.clusters[0].id;
+    const cur = state.clusters.find(c => c.id === state.selected);
+    if (cur && cur.connected) {
+      if (state.inventoryFor !== cur.id) {
+        state.inventory = await api("GET", base() + "/agent/inventory");
+        state.inventoryFor = cur.id;
+        state.form.role = (state.inventory.roles[0] || {}).name || "";
+        state.form.namespaces = new Set();
+      }
+      state.grants = (await api("GET", base() + "/agent/grants")).grants;
+    } else {
+      state.inventory = null; state.inventoryFor = null; state.grants = [];
+      // An offline cluster most likely still needs its agent: show how to install it.
+      if (cur && !(state.enrol && state.enrol.id === cur.id)) state.enrol = await api("GET", base() + "/enrollment");
+    }
+    if (state.error && state.error.auto) state.error = null;
+  } catch (e) {
+    state.error = { text: "Could not reach the gateway or the agent: " + e.message, auto: true };
+  }
+  render(force);
+}
+
+function select(id) {
+  state.selected = id; state.inventoryFor = null; state.error = null; state.notice = null; state.lastKubeconfig = null;
+  refresh(true);
+}
+
+async function act(fn) {
+  state.error = null; state.notice = null;
+  try { await fn(); } catch (e) { state.error = { text: e.message }; }
+  await refresh(true);
+}
+
+document.getElementById("add-cluster").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const input = document.getElementById("new-cluster");
+  act(async () => {
+    const res = await api("POST", "/dev/clusters", { id: input.value.trim() });
+    state.enrol = res; state.selected = res.id; state.inventoryFor = null; input.value = "";
+  });
+});
+
+function requestAccess(ev) {
+  ev.preventDefault();
+  const f = state.form;
+  act(async () => {
+    if (!f.namespaces.size) throw new Error("Pick at least one namespace.");
+    const res = await api("POST", base() + "/grants", {
+      user: f.user.trim(), email: f.email.trim() || f.user.trim(), role: f.role, namespaces: [...f.namespaces], ttl: f.ttl,
+    });
+    state.kubeconfigs[state.selected + "/" + res.grant.id] = res.kubeconfig;
+    state.lastKubeconfig = { id: res.grant.id, text: res.kubeconfig, phase: res.grant.phase, message: res.grant.message };
+  });
+}
+
+function extend(g) {
+  act(async () => {
+    const left = Math.max(0, Math.round((new Date(g.expiresAt) - Date.now()) / 1000));
+    const res = await api("POST", base() + "/grants", {
+      id: g.id, user: g.user.id, email: g.user.email, role: g.role, namespaces: g.namespaces || [], clusterWide: !!g.clusterWide,
+      ttl: (left + 1800) + "s", rev: g.rev + 1,
+    });
+    state.kubeconfigs[state.selected + "/" + g.id] = res.kubeconfig;
+    state.lastKubeconfig = { id: g.id, text: res.kubeconfig, phase: res.grant.phase, extended: true };
+  });
+}
+
+function revoke(g) {
+  if (!confirm(`Revoke grant ${g.id} for ${g.user.email || g.user.id}? Open sessions are closed.`)) return;
+  act(async () => { await api("POST", `${base()}/grants/${encodeURIComponent(g.id)}/revoke`); state.notice = `Grant ${g.id} revoked.`; });
+}
+
+function removeCluster(id) {
+  if (!confirm(`Remove cluster ${id} from the gateway? Its agent can no longer connect. Grants already on the cluster still expire on time.`)) return;
+  act(async () => { await api("DELETE", "/dev/clusters/" + encodeURIComponent(id)); state.selected = null; state.enrol = null; });
+}
+
+// Keep what the person is typing when the page redraws on the timer.
+function bind(key) {
+  return { value: state.form[key], oninput: ev => { state.form[key] = ev.target.value; } };
+}
+
+function renderClusters() {
+  const list = document.getElementById("clusters");
+  list.replaceChildren(...(state.clusters.length ? state.clusters.map(c =>
+    h("li", {}, h("button", { type: "button", "aria-current": String(c.id === state.selected), onclick: () => select(c.id) },
+      h("span", { class: "mono" }, c.id),
+      h("span", { class: "pill " + (c.connected ? "ok" : "off") }, c.connected ? "Connected" : "Offline")))
+  ) : [h("li", { class: "empty" }, "No clusters yet. Register one below.")]));
+}
+
+function enrolPanel(c) {
+  const e = state.enrol && state.enrol.id === c.id ? state.enrol : null;
+  if (c.connected && !e) return null;
+  const kids = [h("h2", {}, "Install the agent")];
+  if (!e) {
+    kids.push(h("p", { class: "muted" }, "The agent of this cluster is not connected. If it is installed, check its log: kubectl -n accuknox-jit logs deploy/jit-agent"));
+    return h("section", {}, kids);
+  }
+  const v = e.helmValues;
+  const cmd = [
+    "helm install jit-agent ./charts/jit-agent -n accuknox-jit --create-namespace \\",
+    "  --set image.repository=<registry>/jit-agent --set image.tag=0.1.0 \\",
+    `  --set platform.controlPlaneURL=${v["platform.controlPlaneURL"]} \\`,
+    `  --set platform.gatewayURL=${v["platform.gatewayURL"]} \\`,
+    `  --set platform.tokenIssuer=${v["platform.tokenIssuer"]} \\`,
+    "  --set-file platform.caBundle=ca.crt \\",
+    `  --set enrollment.token=${v["enrollment.token"]}`,
+  ].join("\n");
+  kids.push(
+    h("p", {}, c.connected ? "The agent is connected. This command is shown once more for reference."
+      : "Run this against the cluster, from the repository root, with ca.crt downloaded next to it. The page updates when the agent connects."),
+    h("textarea", { rows: 8, readonly: true, "aria-label": "Helm command" }, cmd),
+    h("div", { class: "actions", style: "margin-top:10px" },
+      h("button", { class: "btn", type: "button", onclick: () => navigator.clipboard.writeText(cmd) }, "Copy command"),
+      h("a", { class: "btn", href: "/dev/ca.crt", download: "ca.crt" }, "Download ca.crt"),
+      c.connected ? h("button", { class: "btn", type: "button", onclick: () => { state.enrol = null; render(); } }, "Hide") : null));
+  return h("section", {}, kids);
+}
+
+function requestPanel() {
+  const inv = state.inventory, f = state.form;
+  if (!inv) return null;
+  if (!inv.roles.length) return h("section", {}, h("h2", {}, "Request access"), h("p", { class: "muted" }, "This cluster offers no role to request."));
+  return h("section", {},
+    h("h2", {}, "Request access"),
+    h("form", { onsubmit: requestAccess },
+      h("div", { class: "row" },
+        h("div", {}, h("label", { for: "f-user" }, "User ID"), h("input", { type: "text", id: "f-user", required: true, placeholder: "asha", ...bind("user") })),
+        h("div", {}, h("label", { for: "f-email" }, "Email (optional)"), h("input", { type: "text", id: "f-email", placeholder: "asha@example.com", ...bind("email") })),
+        h("div", {}, h("label", { for: "f-role" }, "Role"),
+          h("select", { id: "f-role", onchange: ev => { f.role = ev.target.value; render(); } },
+            inv.roles.map(r => h("option", { value: r.name, selected: r.name === f.role }, r.name)))),
+        h("div", {}, h("label", { for: "f-ttl" }, "Duration"),
+          h("select", { id: "f-ttl", onchange: ev => { f.ttl = ev.target.value; } },
+            [["2m", "2 minutes"], ["15m", "15 minutes"], ["30m", "30 minutes"], ["1h", "1 hour"], ["4h", "4 hours"], ["8h", "8 hours"]]
+              .map(([v, t]) => h("option", { value: v, selected: v === f.ttl }, t))))),
+      h("p", { class: "muted" }, (inv.roles.find(r => r.name === f.role) || {}).description || ""),
+      h("label", {}, "Namespaces"),
+      h("div", { class: "checks", role: "group", "aria-label": "Namespaces" },
+        inv.namespaces.length ? inv.namespaces.map(ns => h("label", {},
+          h("input", { type: "checkbox", checked: f.namespaces.has(ns), onchange: ev => { ev.target.checked ? f.namespaces.add(ns) : f.namespaces.delete(ns); } }), ns))
+          : h("span", { class: "muted" }, "No grantable namespace on this cluster.")),
+      h("div", { class: "actions", style: "margin-top:14px" },
+        h("button", { class: "btn primary", type: "submit" }, "Grant access"),
+        h("span", { class: "muted" }, `Longest grant here: ${inv.maxGrantDuration || "no limit"}. The console approves at once; the real flow asks an approver.`))));
+}
+
+function kubeconfigPanel() {
+  const k = state.lastKubeconfig;
+  if (!k) return null;
+  const active = k.phase === "Active";
+  return h("section", {},
+    h("h2", {}, "Kubeconfig for grant " + k.id),
+    h("div", { class: "msg " + (active ? "ok" : "warn") }, active
+      ? (k.extended ? "Extended. The new kubeconfig carries a token for the new period." : "Access is active.")
+      : `The grant is ${k.phase}${k.message ? ": " + k.message : ""}. The kubeconfig works once it is Active.`),
+    h("p", { class: "muted" }, "This file is the user's password until the grant ends. It is shown here only; the gateway keeps no copy."),
+    h("textarea", { rows: 6, readonly: true, "aria-label": "Kubeconfig" }, k.text),
+    h("div", { class: "actions", style: "margin-top:10px" },
+      h("button", { class: "btn primary", type: "button", onclick: () => download(`jit-${state.selected}-${k.id}.kubeconfig`, k.text) }, "Download"),
+      h("button", { class: "btn", type: "button", onclick: () => navigator.clipboard.writeText(k.text) }, "Copy"),
+      h("button", { class: "btn", type: "button", onclick: () => { state.lastKubeconfig = null; render(); } }, "Close")),
+    h("p", { class: "mono muted", style: "margin:10px 0 0" }, `kubectl --kubeconfig jit-${state.selected}-${k.id}.kubeconfig get pods -n <namespace>`));
+}
+
+function grantsPanel() {
+  const rows = [...state.grants].sort((a, b) => (a.phase === "Active" ? 0 : 1) - (b.phase === "Active" ? 0 : 1) || new Date(b.expiresAt) - new Date(a.expiresAt));
+  return h("section", {},
+    h("h2", {}, "Grants on this cluster"),
+    rows.length ? h("div", { class: "tablewrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Grant", "User", "Role", "Namespaces", "State", "Expires", ""].map(t => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, rows.map(g => {
+        const live = g.phase === "Active" || g.phase === "Pending";
+        const kc = state.kubeconfigs[state.selected + "/" + g.id];
+        return h("tr", {},
+          h("td", { class: "mono" }, g.id),
+          h("td", {}, g.user.email || g.user.id),
+          h("td", { class: "mono" }, g.role),
+          h("td", { class: "mono" }, g.clusterWide ? "all (cluster-wide)" : (g.namespaces || []).join(", ")),
+          h("td", {}, h("span", { class: "pill " + (phaseClass[g.phase] || "off"), title: g.message || "" }, g.phase), g.message ? h("div", { class: "muted", style: "margin-top:4px" }, g.message) : null),
+          h("td", {}, live ? remaining(g.expiresAt) : new Date(g.endedAt || g.expiresAt).toLocaleString()),
+          h("td", {}, live ? h("div", { class: "actions" },
+            kc ? h("button", { class: "btn small", type: "button", onclick: () => download(`jit-${state.selected}-${g.id}.kubeconfig`, kc) }, "Kubeconfig") : null,
+            h("button", { class: "btn small", type: "button", onclick: () => extend(g) }, "+30 min"),
+            h("button", { class: "btn small danger", type: "button", onclick: () => revoke(g) }, "Revoke")) : null));
+      })))) : h("p", { class: "empty" }, "No grants. Nobody has access to this cluster through the gateway."));
+}
+
+function render(force = true) {
+  renderClusters();
+  const detail = document.getElementById("detail");
+  const active = document.activeElement;
+  const editing = active && detail.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName);
+  if (editing && !force) return;
+  const focusId = active && detail.contains(active) ? active.id : null;
+  const c = state.clusters.find(x => x.id === state.selected);
+  const kids = [];
+  if (state.error) kids.push(h("div", { class: "msg bad", role: "alert" }, state.error.text));
+  if (state.notice) kids.push(h("div", { class: "msg ok", role: "status" }, state.notice));
+  if (!c) {
+    kids.push(h("section", {}, h("h2", {}, "Start here"), h("p", {}, "Register a cluster on the left. The console then shows the Helm command that installs the agent on it.")));
+  } else {
+    const inv = state.inventory;
+    kids.push(h("section", {},
+      h("div", { class: "spread" },
+        h("div", { class: "head", style: "margin:0" }, h("h3", { class: "mono" }, c.id), h("span", { class: "pill " + (c.connected ? "ok" : "off") }, c.connected ? "Connected" : "Offline")),
+        h("button", { class: "btn small danger", type: "button", onclick: () => removeCluster(c.id) }, "Remove cluster")),
+      h("p", { class: "muted", style: "margin:0" }, inv
+        ? `Tenant ${c.tenant} · Kubernetes ${inv.kubernetesVersion} · agent ${inv.agentVersion} · ${inv.namespaces.length} grantable namespaces · roles: ${inv.roles.map(r => r.name).join(", ") || "none"}`
+        : `Tenant ${c.tenant} · the agent is not connected, so grants cannot be created or listed.`)));
+    kids.push(enrolPanel(c), kubeconfigPanel(), requestPanel(), c.connected ? grantsPanel() : null);
+  }
+  detail.replaceChildren(...kids.filter(Boolean));
+  if (focusId) { const el = document.getElementById(focusId); if (el) el.focus(); }
+}
+
+refresh(true);
+setInterval(() => { if (!document.hidden) refresh(false); }, 5000);
+</script>
+</body>
+</html>

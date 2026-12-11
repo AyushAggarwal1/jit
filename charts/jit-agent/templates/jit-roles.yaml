@@ -1,0 +1,72 @@
+{{- /*
+The ClusterRoles users can be granted. Each is aggregated from the cluster's
+built-in roles, so rules that operators and CRDs add to "view" and "edit" are
+included, plus the small additions defined at the end of this file.
+*/ -}}
+{{- $defs := dict
+  "view"  (dict "desc" "Read workloads, configuration and logs. No Secrets." "selectors" (list (dict "rbac.authorization.k8s.io/aggregate-to-view" "true")))
+  "debug" (dict "desc" "View, plus exec, attach, port-forward and debug containers." "selectors" (list (dict "rbac.authorization.k8s.io/aggregate-to-view" "true") (dict "jit.accuknox.com/aggregate-to-debug" "true")))
+  "edit"  (dict "desc" "Change workloads and configuration, read Secrets, exec into pods." "selectors" (list (dict "rbac.authorization.k8s.io/aggregate-to-edit" "true")))
+  "admin" (dict "desc" "Edit, plus read access to Roles and RoleBindings. Cannot change RBAC." "selectors" (list (dict "rbac.authorization.k8s.io/aggregate-to-edit" "true") (dict "jit.accuknox.com/aggregate-to-admin" "true")))
+-}}
+{{- range $name := list "view" "debug" "edit" "admin" }}
+{{- if index $.Values.ceiling.roles $name }}
+{{- $def := index $defs $name }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: jit-{{ $name }}
+  labels:
+    {{- include "jit-agent.labels" $ | nindent 4 }}
+    jit.accuknox.com/requestable: "true"
+  annotations:
+    jit.accuknox.com/description: {{ $def.desc | quote }}
+aggregationRule:
+  clusterRoleSelectors:
+    {{- range $def.selectors }}
+    - matchLabels: {{ toJson . }}
+    {{- end }}
+# No "rules" here on purpose: the cluster's aggregation controller fills them
+# in, and a value from the chart would fight it on every "helm upgrade".
+{{- end }}
+{{- end }}
+{{- if .Values.ceiling.roles.debug }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: jit-debug-extras
+  labels:
+    {{- include "jit-agent.labels" . | nindent 4 }}
+    jit.accuknox.com/aggregate-to-debug: "true"
+rules:
+  # kubectl exec, attach and port-forward. "get" is what a WebSocket client
+  # (kubectl 1.31 and later) is authorized with, "create" what SPDY uses.
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/attach", "pods/portforward"]
+    verbs: ["get", "create"]
+  # kubectl debug
+  - apiGroups: [""]
+    resources: ["pods/ephemeralcontainers"]
+    verbs: ["get", "patch", "update"]
+{{- end }}
+{{- if .Values.ceiling.roles.admin }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: jit-admin-extras
+  labels:
+    {{- include "jit-agent.labels" . | nindent 4 }}
+    jit.accuknox.com/aggregate-to-admin: "true"
+rules:
+  # Read-only. The built-in "admin" role can write RoleBindings, which would
+  # let a user leave standing access behind after the grant ends.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["resourcequotas", "limitranges"]
+    verbs: ["get", "list", "watch"]
+{{- end }}
